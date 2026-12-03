@@ -920,7 +920,7 @@ server <- function(input, output, session){
         yref = "paper",
         xanchor = "center",
         yanchor = "middle",
-        yshift = arrow_yshift,
+        yshift = arrow_yshift+2,
         showarrow = FALSE,
         text = "·",
         font = list(color = zero_line_color, size = 18)
@@ -1144,7 +1144,7 @@ server <- function(input, output, session){
         yref = "paper",
         xanchor = "center",
         yanchor = "middle",
-        yshift = arrow_yshift,
+        yshift = arrow_yshift+2,
         showarrow = FALSE,
         text = "·",
         font = list(color = zero_line_color, size = 18)
