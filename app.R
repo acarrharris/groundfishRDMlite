@@ -117,23 +117,42 @@ ui <- fluidPage(
   # compose and submit a new run.
   tabsetPanel(
     tabPanel("Cod and Haddock Model Summary",
-             p("This page summarizes models results for sets of policies that have been run to date. These are
-               intended as a jumping off point for your own model runs."),
-             p("Hover over each point to view the detailed statistics for each model run. The first section contains
-               a table of recreational management measures. The second section contains graphs of mortality. The third
-               section has graphs of other performance measures, including CV, Trips, and Discards."),
+             p(""), 
+             p(""),
+             p("This page summarizes model projections for policy alternatives that have been examined to date."),
+             p("Hover over each plotted point to view detailed projection statistics for that policy alternative."), 
+             p("Summary statistics are the median of 101 iterations of the fishery simulation model under a given policy alternative."), 
+             p('"% under ACL" statistics are the percent of the 101 iterations in which projected mortality for cod or haddock 
+               was under that species sub-ACL.'), 
+            #  p("The first figure shows model projections of total cod and haddock recreational mortality, with reference lines for each 
+            #     species' sub-ACL."),
+            # p("You can view other model outputs like projected economic effects to anglers, 
+            #     each species' harvest:total mortaliy ratio, and projected trips by clicking Supplemental Figures check box."),  
+            # p("The table at the bottom contains the management measures associated with each policy alternative."),
              
              shinyjs::useShinyjs(),
              shinyjs::extendShinyjs(text = "shinyjs.refresh_page = function() { location.reload(); }", functions = "refresh_page"),
              actionButton("updatedat", "Update"),
              
-             plotly::plotlyOutput(outputId = "totCatch"),
+             shiny::checkboxInput("totCatchAll", "Display all policy alternatives", value = TRUE),
+             shiny::selectizeInput(
+               "totCatchPolicies",
+               "Choose policy alternative",
+               choices = NULL,
+               multiple = TRUE,
+               options = list(placeholder = "Select one or more policy alternatives")
+             ),
+             shiny::helpText("Selecting alternatives turns off “Display all policy alternatives”"),
+             plotly::plotlyOutput("totCatch", width = "1000px", height = "600px"),
              
-             DT::DTOutput(outputId = "DTout"),
-             
+             shiny::div(
+               style = "margin-bottom: 50px;",
              shiny::checkboxGroupInput(
                inputId = "fig",
-               label = "Supplemental Figures",
+               label = shiny::tags$span(
+                 "Supplemental Figures",
+                 style = "font-size: 18px; font-weight: bold; color: #000;"
+               ),
                choiceNames = list(
                  tagList(
                    "Economic effects on anglers (CV)",
@@ -146,27 +165,44 @@ ui <- fluidPage(
                    )
                  ),
                  #"Discards",
-                 "Harvest mortality ratio",
+                 "Harvest-to-total mortality ratio",
                  "Trips"
                ),
                choiceValues = list("CV", "Harvest",  "Trips"),
                inline = TRUE
-             ),
+             )),
+             
              
              uiOutput("addCVCod"),
              uiOutput("addCVHad"),
              uiOutput("addReleaseCod"),
              uiOutput("addReleaseHad"),
              uiOutput("addHarvMort"),
-             uiOutput("addTripsCod"),
-             uiOutput("addTripsHad")),
+             #uiOutput("addTripsCod"),
+             #uiOutput("addTripsHad"), 
+             uiOutput("addTrips"), 
+             DT::DTOutput(outputId = "DTout")),
     
     
     tabPanel( "Regulation Selection",
-              strong(div("Use this page to set up the regulations that you would like to simulate. We have pre-loaded the status quo regulations.", style = "color:blue")), # Warning for users
-              #Run Button
-              actionButton("runmeplease", "Run Me"),
-              textInput("Run_Name", "Please name this using your initials and the number of the run (ex. AB1)."),
+              div(
+                "Use this page to set the regulations for the policy you would like to simulate. Fishing year 2026 regulations are pre-loaded.",
+                style = "color: black; font-weight: normal; margin-bottom: 20px; margin-top: 20px;"
+              ),
+
+              
+              textInput(
+                "Run_Name",
+                shiny::tags$span(
+                  "Name the policy with your initials and a number (ex. AB1).",
+                  style = "font-weight: normal;"
+                )
+              ),
+              
+              div(
+                style = "margin-bottom: 20px;",
+                actionButton("runmeplease", "Run Me")
+              ),
               
               fluidRow(
                 column(6,
@@ -334,6 +370,8 @@ server <- function(input, output, session){
     shinyjs::js$refresh_page();
   })
   
+
+  
   #' @title Read all completed model results
   #' @description Stacks every CSV in output/ into one long-format table. Each
   #'   file is one model run; the run identifier travels in the files' own
@@ -345,6 +383,8 @@ server <- function(input, output, session){
   #'   policy_name.
   outputs <- reactive({
     fnames <- list.files(path=here::here("output/"),pattern = "*.csv",full.names = T)
+    
+
     
     # fnames2 derives a run_name from the filename but is never used
     # downstream; superseded by the "model" column carried inside each file.
@@ -360,6 +400,55 @@ server <- function(input, output, session){
     
     return(df)
   })
+  
+  shiny::observeEvent(outputs(), {
+    dat <- outputs()
+    shiny::req("policy_name" %in% names(dat))
+    
+    policies <- sort(unique(stats::na.omit(as.character(dat$policy_name))))
+    
+    shiny::updateSelectizeInput(
+      session, "totCatchPolicies",
+      choices = policies,
+      selected = character(0),
+      server = TRUE
+    )
+  })
+  
+
+  shiny::observeEvent(input$totCatchPolicies, {
+    if (length(input$totCatchPolicies) > 0) {
+      shiny::updateCheckboxInput(session, "totCatchAll", value = FALSE)
+    }
+  }, ignoreInit = TRUE)
+  
+  plot_outputs <- shiny::reactive({
+    dat <- outputs()
+    
+    if (!isTRUE(input$totCatchAll)) {
+      shiny::validate(
+        shiny::need(
+          length(input$totCatchPolicies) > 0,
+          "Select one or more policy alternatives, or check 'Show all policy alternatives'."
+        )
+      )
+      
+      dat <- dat %>%
+        dplyr::filter(policy_name %in% input$totCatchPolicies)
+      
+      shiny::validate(
+        shiny::need(nrow(dat) > 0, "No matching policy alternatives were found.")
+      )
+    }
+    
+    dat
+  })
+  
+  # Reference points and unit conversion...
+  cod_acl <- function() {
+    cod_acl <- 150
+    return(cod_acl)
+  }
   
   # Reference points and unit conversion, written as zero-argument functions so
   # they read the same way as the reactives above. cod_acl and had_acl are the
@@ -407,6 +496,32 @@ server <- function(input, output, session){
     return(regs_data)
   }
   
+  padded_range <- function(values, reference = NULL, fraction = 0.05) {
+    r <- range(c(values, reference), finite = TRUE)
+    span <- diff(r)
+    if (span == 0) span <- max(abs(r), 1)
+    r + c(-1, 1) * fraction * span
+  }
+  
+  set_independent_axes <- function(p, x, y, x_ref = NULL, y_ref = NULL) {
+    x_range <- padded_range(x, x_ref)
+    y_range <- padded_range(y, y_ref)
+    
+    p +
+      ggplot2::scale_x_continuous(
+        breaks = scales::breaks_width(1),       # labeled tick every $1 million
+        minor_breaks = scales::breaks_width(0.5) # extra grid line every $0.5 million
+      ) +
+      ggplot2::scale_y_continuous(breaks = pretty(y_range)) +
+      ggplot2::coord_cartesian(
+        xlim = x_range,
+        ylim = y_range,
+        expand = FALSE
+      ) +
+      ggplot2::theme(
+        panel.grid.minor.x = ggplot2::element_line(color = "grey90", linewidth = 0.3)
+      )
+  }
   ################################################################################
   ################################################################################
   # Section C: Summary table and the cod-vs-haddock mortality scatter
@@ -498,12 +613,62 @@ server <- function(input, output, session){
                     `Cod Total Mortality` = Value_cod,
                     `Haddock Total Mortality` = Value_hadd)
     
-    DT::datatable(final_table, escape=FALSE)
-  })
+    DT::datatable(
+      final_table,
+      escape = FALSE,
+      rownames = FALSE,
+      caption = htmltools::tags$caption(
+        "Regulations and projected outcomes",
+        style = "caption-side: top; text-align: left; font-weight: bold; font-size: 18px; color: #000000 !important;"
+        ),
+      container = htmltools::withTags(
+        table(
+          class = "display compact",
+          thead(
+            tr(
+              th(rowspan = 2, "Policy identifier"),
+              th(rowspan = 2, "Mode"),
+              th(colspan = 3, "Cod regulations"),
+              th(colspan = 3, "Haddock regulations"),
+              th(colspan = 4, "Projected outcomes")
+            ),
+            tr(
+              th("Season(s)"), th("Bag limit"), th("Min. size (in.)"),
+              th("Season(s)"), th("Bag limit"), th("Min. size (in.)"),
+              th("Cod total Mortality"), th("Hadd. total Mortality"),
+              th("% under cod ACL"), th("% under hadd. ACL")
+            )
+          )
+        )
+      ),
+      options = list(
+        scrollX = TRUE,
+        scrollY = "450px",
+        scrollCollapse = TRUE,
+        paging = FALSE,
+        autoWidth = FALSE,
+        columnDefs = list(
+          list(className = "dt-center", targets = c(1, 3, 4, 6, 7, 8:11)),
+          list(width = "110px", targets = 0),  # Policy Identifier
+          list(width = "65px", targets = 1),   # Mode
+          list(width = "110px", targets = c(2, 5)),
+          list(width = "55px", targets = c(3, 6)),
+          list(width = "65px", targets = c(4, 7)),
+          list(width = "115px", targets = 8:11)
+        )
+      
+      )
+    )
+    })
+  
+  
+  zero_line_color <- "grey75"
+  arrow_yshift <- -60  
+  common_margin <- list(l = 110, r = 130, t = 135, b = 130, autoexpand = FALSE)
   
   output$totCatch <- plotly::renderPlotly({
     
-    catch_agg<- outputs() %>%
+    catch_agg<- plot_outputs() %>%
       dplyr::filter(metric %in% c("tot_keep_cod_weight_lb_new", "tot_discmort_cod_weight_lb_new",
                                   "tot_keep_hadd_weight_lb_new", "tot_discmort_hadd_weight_lb_new"),
                     mode == "all modes") %>%
@@ -520,26 +685,16 @@ server <- function(input, output, session){
       dplyr::rename(`Cod Mortality`=Value_cod) %>%
       dplyr::rename(`Haddock Mortality`=Value_hadd) %>%
       dplyr::ungroup()
+
+
+    x_range <- range(c(catch_agg$`Cod Mortality`, cod_acl()), finite = TRUE)
+    y_range <- range(c(catch_agg$`Haddock Mortality`, had_acl()), finite = TRUE)
     
-    # Bin the draw counts into the discrete legend categories used by the
-    # colour scale. Written as a chain of case_when()s that each fall through
-    # to the previously assigned value rather than one multi-arm case_when.
-    # catch_agg2<- catch_agg %>%
-    #   dplyr::mutate(under_acl_cod2 = dplyr::case_when(under_acl_cod < 50 ~ "Less than 50%", TRUE ~ ""),
-    #                 under_acl_cod2 = dplyr::case_when(under_acl_cod >= 50 & under_acl_cod < 60 ~ "50-59%", TRUE ~ under_acl_cod2),
-    #                 under_acl_cod2 = dplyr::case_when(under_acl_cod >= 60 & under_acl_cod < 70~ "60-69%", TRUE ~ under_acl_cod2),
-    #                 under_acl_cod2 = dplyr::case_when(under_acl_cod >= 70 & under_acl_cod < 80 ~ "70-79%", TRUE ~ under_acl_cod2),
-    #                 under_acl_cod2 = dplyr::case_when(under_acl_cod >= 80 & under_acl_cod < 90 ~ "80-89%", TRUE ~ under_acl_cod2),
-    #                 under_acl_cod2 = dplyr::case_when(under_acl_cod >= 90 & under_acl_cod <=100 ~ "90-100%", TRUE ~ under_acl_cod2)) %>%
-    #   dplyr::mutate(under_acl_had2 = dplyr::case_when(under_acl_hadd < 50 ~ "Less than 50%", TRUE ~ ""),
-    #                 under_acl_had2 = dplyr::case_when(under_acl_hadd >= 50 & under_acl_hadd < 60 ~ "50-59%", TRUE ~ under_acl_had2),
-    #                 under_acl_had2 = dplyr::case_when(under_acl_hadd >= 60 & under_acl_hadd < 70~ "60-69%", TRUE ~ under_acl_had2),
-    #                 under_acl_had2 = dplyr::case_when(under_acl_hadd >= 70 & under_acl_hadd < 80 ~ "70-79%", TRUE ~ under_acl_had2),
-    #                 under_acl_had2 = dplyr::case_when(under_acl_hadd >= 80 & under_acl_hadd < 90 ~ "80-89%", TRUE ~ under_acl_had2),
-    #                 under_acl_had2 = dplyr::case_when(under_acl_hadd >= 90 & under_acl_hadd <=100 ~ "90-100%", TRUE ~ under_acl_had2)) %>%
-    #   dplyr::rename(`Cod Mortality`=Value_cod) %>%
-    #   dplyr::rename(`Haddock Mortality`=Value_hadd) %>%
-    #   dplyr::ungroup()
+    x_pad <- 0.05 * diff(x_range)
+    y_pad <- 0.05 * diff(y_range)
+    
+    x_range <- x_range + c(-x_pad, x_pad)
+    y_range <- y_range + c(-y_pad, y_pad)
     
     p<- catch_agg %>%
       ggplot2::ggplot(ggplot2::aes(x = `Cod Mortality`, y = `Haddock Mortality`))+
@@ -548,57 +703,112 @@ server <- function(input, output, session){
                       "<br>Cod mortality (mt): ", `Cod Mortality`,
                       "<br>Haddock mortality (mt): ", `Haddock Mortality`,
                       "<br>% under cod ACL: ", round(under_acl_cod, 1),
-                      "<br>% under haddock ACL: ", round(under_acl_hadd, 1)))) +
-      # ggplot2::scale_color_manual(values = c("50-59%" = "#A9DFBF", "60-69%" = "#7DCEA0",
-      #                                        "70-79%" = "#52BE80","80-89%" = "#27AE60",
-      #                                        "90-100%" = "#1B5E20", "Less than 50%" = "red3"))+
-      # # Every size is mapped to 1 and the size legend is suppressed below, so
-      # the haddock ACL bin currently has no visible effect on the plot.
-      # ggplot2::scale_size_manual(values = c("50-59%" = 1, "60-69%" = 1,
-      #                                       "70-79%" = 1,"80-89%" = 1,
-      #                                       "90-100%" = 1, "Less than 50%" = 1))+
+                      "<br>% under haddock ACL: ", round(under_acl_hadd, 1))), size=1.5, color="#0085CA") +
       ggplot2::labs(colour="% of simulations under cod ACL",
                     size="% of simulations under haddock ACL")+
-      ggplot2::geom_text(ggplot2::aes(label = policy_name), check_overlap = TRUE)+
+      #ggplot2::geom_text(ggplot2::aes(label = policy_name), check_overlap = TRUE)+
       ggplot2::geom_vline( xintercept =cod_acl(), linetype="dashed")+
-      ggplot2::geom_hline( yintercept =had_acl())+
-      #ggplot2::annotate(geom="text", x=cod_acl(), label="Cod ACL", y=520) +
-      #ggplot2::annotate(geom="text", y=had_acl(), label="Haddock ACL", x=80) +
+      ggplot2::geom_hline( yintercept =had_acl(), linetype="dashed")+
       ggplot2::guides(size = "none")+
-      ggplot2::ggtitle("Cod and haddock mortality")+
-      ggplot2::ylab("Recreational haddock mortality (mt)")+
-      ggplot2::xlab("Recreational cod mortality (mt)")
+      ggplot2::xlab(NULL) +
+      ggplot2::ylab(NULL) +
+      ggplot2::scale_x_continuous(breaks = pretty(x_range)) +
+      ggplot2::scale_y_continuous(breaks = pretty(y_range)) +
+      ggplot2::coord_cartesian(xlim = x_range, ylim = y_range, expand = FALSE)
     
-    fig<- plotly::ggplotly(p, tooltip = "text") %>%
-      plotly::style(textposition = "top center")%>%
+
+    
+    fig <- plotly::ggplotly(p, tooltip = "text") %>%
+      plotly::style(textposition = "top center") %>%
       plotly::layout(
-        title = list(font = list(size = 14)),
-        annotations= list(
-          # Add the yline for had_acl() with better anchoring
-          list(
-            x = 0,               # 0 = left edge of the plot area (the y-axis)
-            y = had_acl(),       # Data coordinate for vertical placement
-            text = "Haddock ACL",
-            xref = "paper",      # Anchors X to the viewport (won't move when panning)
-            yref = "y",          # Anchors Y to the data (will move if zooming Y)
-            xanchor = "left",    # Left-align text against the axis
-            yanchor = "bottom",  # Sits just above the ACL line
-            showarrow = FALSE,
-            xshift = 5           # Optional: 5 pixels of padding from the axis line
-          ),
-          list(
-            x = cod_acl()+0.5,               # 0 = left edge of the plot area (the y-axis)
-            y = 2,       # Data coordinate for vertical placement
-            text = "Cod ACL",
-            textangle = 90,
-            xref = "x",      # Anchors X to the viewport (won't move when panning)
-            yref = "paper",          # Anchors Y to the data (will move if zooming Y)
-            xanchor = "center",  # Centers the text exactly on the vertical line
-            yanchor = "bottom",  # Sits the text on top of the plot ceiling
-            showarrow = FALSE,
-            yshift = -475           # Optional: 5 pixels of padding from the axis line
+        title = list(
+          text = "<b>Projected cod and haddock recreational mortality</b>",
+          x = .11,
+          xanchor = "left",
+          y = 0.83,
+          yanchor = "top",
+          font = list(size = 18)
+        ),
+        xaxis = list(
+          title = list(standoff = 5),
+          tickmode = "linear",
+          tick0 = 0,
+          dtick = 10,  # major ticks every 10 million
+          showgrid = TRUE,
+          minor = list(
+            dtick = 5,  # minor grid lines every 5 million
+            showgrid = TRUE
+        )),
+        yaxis = list(
+          title = list(standoff = 5),
+          tickmode = "linear",
+          tick0 = 0,
+          dtick = 10,  # major ticks every 10 million
+          showgrid = TRUE, 
+          minor = list(
+            dtick = 5,  # minor grid lines every 5 million
+            showgrid = TRUE
           )
-        )
+          
+        ),
+        margin = common_margin,
+        yaxis = list(title = list(text = "")),
+        
+        width = 1000,
+        height = 600,
+        autosize = FALSE,
+        annotations = list(
+          list(
+            x = 1,
+            y = had_acl(),
+            text = "Haddock ACL",
+            font = list(size = 12),
+            xref = "paper",
+            yref = "y",
+            xanchor = "left",
+            yanchor = "middle",
+            showarrow = FALSE#,
+            #xshift = 5
+          ), 
+          list(
+            x = cod_acl(),
+            y = 1,
+            text = "Cod ACL",
+            font = list(size = 12),
+            xref = "x",
+            yref = "paper",
+            xanchor = "center",
+            yanchor = "top",
+            showarrow = FALSE,
+            yshift = 20
+          ), 
+          list(
+            x = .5,
+            y = 0,
+            xref = "paper",
+            yref = "paper",
+            text = "Cod mortality (mt)",
+            xanchor = "center",
+            yanchor = "middle",
+            yshift = -40,
+            showarrow = FALSE,
+            font = list(size = 16)
+          ), 
+          list(
+            x = 0,
+            y = 0.5,
+            xref = "paper",
+            yref = "paper",
+            text = "Haddock mortality (mt)",
+            textangle = -90,
+            xanchor = "center",
+            yanchor = "middle",
+            showarrow = FALSE,
+            font = list(size = 16), 
+            xshift = -50
+            
+          )
+          )
       )
     fig
   })
@@ -622,9 +832,7 @@ server <- function(input, output, session){
   # policy. The figures use the level, CV.
   output$addCVCod <- renderUI({
     if(any("CV" == input$fig)){
-      div(
-        style = "width: 100%; aspect-ratio: 16 / 9;",   # change the ratio here
-        plotly::plotlyOutput("cvCodPlot", height = "90%")
+      div(plotly::plotlyOutput("cvCodPlot", width = "1000px", height = "600px")
       )
     }
   })
@@ -633,20 +841,13 @@ server <- function(input, output, session){
     req(any("CV" == input$fig))
     
     
-    welfare <-  outputs() %>%
-      dplyr::filter(metric == c("CV"),
-                    mode == "all modes") %>%
+    welfare <- plot_outputs() %>%
+      dplyr::filter(metric == "CV", mode == "all modes") %>%
       dplyr::group_by(policy_name, iteration) %>%
-      dplyr::summarise(value = sum(as.numeric(value))) %>%
-      tidyr::pivot_wider(names_from = policy_name, values_from = value) %>%
-      tidyr::pivot_longer(-iteration, names_to = "policy_name", values_to = "value") %>%
-      dplyr::group_by(iteration) %>%
-      dplyr::mutate(SQ_value = (value[policy_name == "SQ"]),
-                    pct_diff = 100 * (value - SQ_value) / SQ_value) %>%
-      dplyr::ungroup() %>%
+      dplyr::summarise(value = sum(as.numeric(value)), .groups = "drop") %>%
       dplyr::mutate(CV = value)
     
-    catch<- outputs() %>%
+    catch<- plot_outputs() %>%
       dplyr::filter(metric %in% c("tot_keep_cod_weight_lb_new", "tot_discmort_cod_weight_lb_new",
                                   "tot_keep_hadd_weight_lb_new", "tot_discmort_hadd_weight_lb_new"),
                     mode == "all modes") %>%
@@ -667,15 +868,21 @@ server <- function(input, output, session){
       ggplot2::geom_point(
         ggplot2::aes(text = paste0("Policy: ", policy_name,
                                    "<br>CV ($M): ", round(`CV($M)`, 2),
-                                   "<br>Cod mortality (mt): ", cod))) +
+                                   "<br>Cod mortality (mt): ", cod)), size=1.5, color="#0085CA") +
       ggplot2::geom_hline( yintercept =cod_acl(), linetype="dashed")+
-      ggplot2::geom_vline( xintercept =0,color="grey45") +
-      ggplot2::geom_text(ggplot2::aes(label = policy_name), check_overlap = TRUE)+
-      ggplot2::xlab("Compensating variation ($ millions)")+
-      ggplot2::ylab("Recreational cod mortality (mt)")+
-      ggplot2::labs(title = "<b>Cod mortality and economic effects on anglers</b><br>Negative compensating variation (CV) indicates aggregate economic gains to anglers relative to the November 2025 through October 2026 period; <br>positive values indicate economic losses.",
-                    subtitle = "testing")+
+      ggplot2::geom_vline( xintercept =0,color=zero_line_color, linetype="dotted") +
+      #ggplot2::geom_text(ggplot2::aes(label = policy_name), check_overlap = TRUE)+
+      ggplot2::xlab(NULL) +
+      ggplot2::ylab(NULL) +
       ggplot2::theme(legend.position = "none")
+    
+    p1 <- set_independent_axes(
+      p1,
+      x = catch$`CV($M)`,
+      y = catch$cod,
+      x_ref = 0,
+      y_ref = cod_acl()
+    )
     
     fig1<- plotly::ggplotly(p1, tooltip = "text") %>%
       plotly::style(textposition = "top center")
@@ -696,95 +903,175 @@ server <- function(input, output, session){
       label_anchor <- "right"
     }
     
+    zero_line_color <- "#BFBFBF" 
+    
+    arrow_x_range <- padded_range(catch$`CV($M)`, reference = 0)
+    arrow_px_length <- abs(arrow_end) / diff(arrow_x_range) * 820  # approx. plot width
+    dot_spacing_px <- 6
+    n_positions <- max(3L, ceiling(arrow_px_length / dot_spacing_px) + 1L)
+    
+    dot_x <- seq(0, arrow_end, length.out = n_positions)
+    
+    arrow_dots <- lapply(dot_x[-c(1, n_positions)], function(x_dot) {
+      list(
+        x = x_dot,
+        y = 0,
+        xref = "x",
+        yref = "paper",
+        xanchor = "center",
+        yanchor = "middle",
+        yshift = arrow_yshift,
+        showarrow = FALSE,
+        text = "·",
+        font = list(color = zero_line_color, size = 18)
+      )
+    })
+    
+    
+    subtitle_ann <- list(
+      x = 0,
+      y = 1,
+      yshift = 20,
+      xref = "paper",
+      yref = "paper",
+      text = paste0(
+        "Negative compensating variation (CV) indicates aggregate economic <i>gains</i> to anglers relative<br>",
+        "to the November 2025 through October 2026 period; positive values indicate economic <i>losses</i>."
+      ),
+      xanchor = "left",
+      yanchor = "bottom",
+      align = "left",
+      showarrow = FALSE,
+      font = list(size = 14)
+    )
+    
+    arrowhead_ann <- list(
+      x = arrow_end,
+      y = 0,
+      ax = ifelse(arrow_end < 0, 5, -5),
+      ay = 0,
+      xref = "x",
+      yref = "paper",
+      axref = "pixel",
+      ayref = "pixel",
+      yshift = arrow_yshift,
+      showarrow = TRUE,
+      arrowhead = 2,
+      arrowsize = 1,
+      arrowwidth = 2,
+      arrowcolor = zero_line_color,
+      text = ""
+    )      
+    outcome_label_ann <- list(
+      x = arrow_end,
+      y = 0,
+      xref = "x",
+      yref = "paper",
+      xanchor = label_anchor,
+      yanchor = "top",
+      yshift = arrow_yshift - 7,
+      showarrow = FALSE,
+      text = arrow_text,
+      font = list(size = 12)
+    )
+    
+    acl_ann <- list(
+      x = 1,
+      y = cod_acl(),
+      text = "Cod ACL",
+      xref = "paper",
+      yref = "y",
+      xanchor = "left",
+      yanchor = "middle",
+      showarrow = FALSE,
+      xshift = 0, 
+      font=list(size = 12)
+    )            
+    
+    xlab_ann<-list(
+      x = .5,
+      y = 0,
+      xref = "paper",
+      yref = "paper",
+      text = "Compensating variation ($ millions)",
+      xanchor = "center",
+      yanchor = "middle",
+      yshift = -40,
+      showarrow = FALSE,
+      font = list(size = 16))
+    
+    ylab_ann<-list(
+      x = 0,
+      y = 0.5,
+      xref = "paper",
+      yref = "paper",
+      text = "Cod mortality (mt)",
+      textangle = -90,
+      xanchor = "center",
+      yanchor = "middle",
+      showarrow = FALSE,
+      font = list(size = 16), 
+      xshift = -50)
+    
+    
+    annotations_all <- c(
+      list(subtitle_ann),
+      arrow_dots,
+      list(arrowhead_ann, outcome_label_ann, acl_ann, xlab_ann, ylab_ann) 
+     
+
+    )
+    
     fig1 <- fig1 %>%
       plotly::layout(
-        # fixed pixel margins: room for the 3-line title (t) and the
-        # axis title + arrow + label below the plot (b)
-        xaxis = list(title = list(standoff = 5)),
-        margin = list(t = 100, b = 95),
-        title = list(font = list(size = 14)),
-        annotations = list(
-          # All three below-axis annotations sit at the bottom edge of the
-          # plot area (y = 0) and are pushed down a fixed number of pixels
-          # with yshift, so they stay the same distance from the axis at
-          # any plot size.
-          
-          # x-axis title pinned to CV = 0
-          # list(
-          #   x = 0, y = 0,
-          #   xref = "x", yref = "paper",
-          #   xanchor = "center", yanchor = "top",
-          #   yshift = -25,
-          #   showarrow = FALSE,
-          #   text = "Compensating variation ($ millions)",
-          #   font = list(size = 14)
-          # ),
-          # arrow starting at 0 and pointing toward the gains/losses side
-          list(
-            x = arrow_end, y = 0,         # head (data x)
-            ax = 0,        ay = 0,        # tail at CV = 0
-            xref = "x",  yref = "paper",
-            axref = "x", ayref = "paper",
-            yshift = -55,
-            showarrow = TRUE,
-            arrowhead = 2, arrowsize = 1, arrowwidth = 1.5,
-            text = ""
-          ),
-          # label at the arrowhead end
-          list(
-            x = arrow_end, y = 0,
-            xref = "x", yref = "paper",
-            xanchor = label_anchor, yanchor = "top",
-            yshift = -62,
-            showarrow = FALSE,
-            text = arrow_text,
-            font = list(size = 12)
-          ),
-          # Add the yline for cod_acl() with better anchoring
-          list(
-            x = 0,               # 0 = left edge of the plot area (the y-axis)
-            y = cod_acl(),       # Data coordinate for vertical placement
-            text = "Cod ACL",
-            xref = "paper",      # Anchors X to the viewport (won't move when panning)
-            yref = "y",          # Anchors Y to the data (will move if zooming Y)
-            xanchor = "left",    # Left-align text against the axis
-            yanchor = "bottom",  # Sits just above the ACL line
-            showarrow = FALSE,
-            xshift = 5           # Optional: 5 pixels of padding from the axis line
+        xaxis = list(
+          title = list(standoff = 5),
+          tickmode = "linear",
+          tick0 = 0,
+          dtick = 1,  # major ticks every $1 million
+          showgrid = TRUE,
+          minor = list(
+            dtick = 0.5,  # minor grid lines every $0.5 million
+            showgrid = TRUE
           )
-        )
+        ),
+        width = 1000,
+        height = 600,
+        autosize = FALSE,
+        margin = common_margin,
+        title = list(
+          text = "<b>Projected cod recreational mortality and economic effects on anglers</b>",
+          x = .11,
+          xanchor = "left",
+          font = list(size = 18)
+        ),
+        annotations = annotations_all
       )
     fig1
   })
   
   
+  
+  # Haddock recf mortality and CV
   output$addCVHad <- renderUI({
     if(any("CV" == input$fig)){
-      div(
-        style = "width: 100%; aspect-ratio: 16 / 9;",   # change the ratio here
-        plotly::plotlyOutput("cvHadPlot", height = "90%")
+      div(plotly::plotlyOutput("cvHadPlot", width = "1000px", height = "600px")
       )
     }
   })
+  
+  
   
   output$cvHadPlot <- plotly::renderPlotly({
     req(any("CV" == input$fig))
     
     
-    welfare <-  outputs() %>%
-      dplyr::filter(metric == c("CV"),
-                    mode == "all modes") %>%
+    welfare <- plot_outputs() %>%
+      dplyr::filter(metric == "CV", mode == "all modes") %>%
       dplyr::group_by(policy_name, iteration) %>%
-      dplyr::summarise(value = sum(as.numeric(value))) %>%
-      tidyr::pivot_wider(names_from = policy_name, values_from = value) %>%
-      tidyr::pivot_longer(-iteration, names_to = "policy_name", values_to = "value") %>%
-      dplyr::group_by(iteration) %>%
-      dplyr::mutate(SQ_value = (value[policy_name == "SQ"]),
-                    pct_diff = 100 * (value - SQ_value) / SQ_value) %>%
-      dplyr::ungroup() %>%
-      dplyr::mutate(CV = value)
+      dplyr::summarise(CV = sum(as.numeric(value)), .groups = "drop")
     
-    catch<- outputs() %>%
+    catch<- plot_outputs() %>%
       dplyr::filter(metric %in% c("tot_keep_cod_weight_lb_new", "tot_discmort_cod_weight_lb_new",
                                   "tot_keep_hadd_weight_lb_new", "tot_discmort_hadd_weight_lb_new"),
                     mode == "all modes") %>%
@@ -795,7 +1082,7 @@ server <- function(input, output, session){
       dplyr::group_by(policy_name, iteration, species) %>%
       dplyr::summarise(Value =round(median(Value),0)) %>%
       tidyr::pivot_wider(names_from = species, values_from = Value) %>%
-      dplyr::left_join(welfare) %>%
+      dplyr::left_join(welfare, by = c("policy_name", "iteration")) %>%
       dplyr::group_by(policy_name) %>%
       dplyr::summarise(`CV($M)` = median(CV)/1000000,
                        cod = median(cod),
@@ -805,15 +1092,21 @@ server <- function(input, output, session){
       ggplot2::geom_point(
         ggplot2::aes(text = paste0("Policy: ", policy_name,
                                    "<br>CV ($M): ", round(`CV($M)`, 2),
-                                   "<br>Haddock mortality (mt): ", hadd))) +
-      ggplot2::geom_hline( yintercept =had_acl())+
-      ggplot2::geom_vline( xintercept =0,color="grey45") +
-      ggplot2::geom_text(ggplot2::aes(label = policy_name), check_overlap = TRUE)+
-      ggplot2::xlab("Compensating variation ($ millions)")+
-      ggplot2::ylab("Recreational haddock mortality (mt)")+
-      ggplot2::labs(title = "<b>Haddock  mortality and economic effects on anglers</b><br>Negative compensating variation (CV) indicates aggregate economic gains to anglers relative to the November 2025 through October 2026 period; <br>positive values indicate economic losses.",
-                    subtitle = "testing")+
+                                   "<br>Haddock mortality (mt): ", hadd)), size=1.5, color="#0085CA") +
+      ggplot2::geom_hline( yintercept =had_acl(), linetype="dashed")+
+      ggplot2::geom_vline( xintercept =0,color=zero_line_color, linetype="dotted") +
+      #ggplot2::geom_text(ggplot2::aes(label = policy_name), check_overlap = TRUE)+
+      ggplot2::xlab(NULL) +
+      ggplot2::ylab(NULL) +
       ggplot2::theme(legend.position = "none")
+    
+    p2 <- set_independent_axes(
+      p2,
+      x = catch$`CV($M)`,
+      y = catch$hadd,
+      x_ref = 0,
+      y_ref = had_acl()
+    )
     
     fig2<- plotly::ggplotly(p2, tooltip = "text") %>%
       plotly::style(textposition = "top center")
@@ -834,87 +1127,174 @@ server <- function(input, output, session){
       label_anchor <- "right"
     }
     
+    zero_line_color <- "#BFBFBF" 
+    
+    arrow_x_range <- padded_range(catch$`CV($M)`, reference = 0)
+    arrow_px_length <- abs(arrow_end) / diff(arrow_x_range) * 820  # approx. plot width
+    dot_spacing_px <- 6
+    n_positions <- max(3L, ceiling(arrow_px_length / dot_spacing_px) + 1L)
+    
+    dot_x <- seq(0, arrow_end, length.out = n_positions)
+    
+    arrow_dots <- lapply(dot_x[-c(1, n_positions)], function(x_dot) {
+      list(
+        x = x_dot,
+        y = 0,
+        xref = "x",
+        yref = "paper",
+        xanchor = "center",
+        yanchor = "middle",
+        yshift = arrow_yshift,
+        showarrow = FALSE,
+        text = "·",
+        font = list(color = zero_line_color, size = 18)
+      )
+    })
+    
+    
+    subtitle_ann <- list(
+      x = 0,
+      y = 1,
+      yshift = 20,
+      xref = "paper",
+      yref = "paper",
+      text = paste0(
+        "Negative compensating variation (CV) indicates aggregate economic <i>gains</i> to anglers relative<br>",
+        "to the November 2025 through October 2026 period; positive values indicate economic <i>losses</i>."
+      ),
+      xanchor = "left",
+      yanchor = "bottom",
+      align = "left",
+      showarrow = FALSE,
+      font = list(size = 14)
+    )
+    
+    arrowhead_ann <- list(
+      x = arrow_end,
+      y = 0,
+      ax = ifelse(arrow_end < 0, 5, -5),
+      ay = 0,
+      xref = "x",
+      yref = "paper",
+      axref = "pixel",
+      ayref = "pixel",
+      yshift = arrow_yshift,
+      showarrow = TRUE,
+      arrowhead = 2,
+      arrowsize = 1,
+      arrowwidth = 2,
+      arrowcolor = zero_line_color,
+      text = ""
+    )      
+    outcome_label_ann <- list(
+      x = arrow_end,
+      y = 0,
+      xref = "x",
+      yref = "paper",
+      xanchor = label_anchor,
+      yanchor = "top",
+      yshift = arrow_yshift - 7,
+      showarrow = FALSE,
+      text = arrow_text,
+      font = list(size = 12)
+    )
+    
+    acl_ann <- list(
+      x = 1,
+      y = had_acl(),
+      text = "Haddock ACL",
+      xref = "paper",
+      yref = "y",
+      xanchor = "left",
+      yanchor = "middle",
+      showarrow = FALSE,
+      xshift = 0, 
+      font=list(size = 12)
+    )            
+    
+    xlab_ann<-list(
+      x = .5,
+      y = 0,
+      xref = "paper",
+      yref = "paper",
+      text = "Compensating variation ($ millions)",
+      xanchor = "center",
+      yanchor = "middle",
+      yshift = -40,
+      showarrow = FALSE,
+      font = list(size = 16))
+    
+    ylab_ann<-list(
+      x = 0,
+      y = 0.5,
+      xref = "paper",
+      yref = "paper",
+      text = "Haddock mortality (mt)",
+      textangle = -90,
+      xanchor = "center",
+      yanchor = "middle",
+      showarrow = FALSE,
+      font = list(size = 16), 
+      xshift = -50)
+    
+    
+    annotations_all <- c(
+      list(subtitle_ann),
+      arrow_dots,
+      list(arrowhead_ann, outcome_label_ann, acl_ann, xlab_ann, ylab_ann) 
+      
+      
+    )
+    
     fig2 <- fig2 %>%
       plotly::layout(
-        # fixed pixel margins: room for the 3-line title (t) and the
-        # axis title + arrow + label below the plot (b)
-        xaxis = list(title = list(standoff = 5)),
-        margin = list(t = 100, b = 95),
-        title = list(font = list(size = 14)),
-        annotations = list(
-          # the first two below-axis annotations sit at the bottom edge of the
-          # plot area (y = 0) and are pushed down a fixed number of pixels
-          # with yshift, so they stay the same distance from the axis at
-          # any plot size.
-          
-          # x-axis title pinned to CV = 0
-          # list(
-          #   x = 0, y = 0,
-          #   xref = "x", yref = "paper",
-          #   xanchor = "center", yanchor = "top",
-          #   yshift = -25,
-          #   showarrow = FALSE,
-          #   text = "Compensating variation ($ millions)",
-          #   font = list(size = 14)
-          # ),
-          # arrow starting at 0 and pointing toward the gains/losses side
-          list(
-            x = arrow_end, y = 0,         # head (data x)
-            ax = 0,        ay = 0,        # tail at CV = 0
-            xref = "x",  yref = "paper",
-            axref = "x", ayref = "paper",
-            yshift = -55,
-            showarrow = TRUE,
-            arrowhead = 2, arrowsize = 1, arrowwidth = 1.5,
-            text = ""
-          ),
-          # label at the arrowhead end
-          list(
-            x = arrow_end, y = 0,
-            xref = "x", yref = "paper",
-            xanchor = label_anchor, yanchor = "top",
-            yshift = -62,
-            showarrow = FALSE,
-            text = arrow_text,
-            font = list(size = 12)
-          ),
-          # Add the yline for had_acl() with better anchoring
-          list(
-            x = 0,               # 0 = left edge of the plot area (the y-axis)
-            y = had_acl(),       # Data coordinate for vertical placement
-            text = "Haddock ACL",
-            xref = "paper",      # Anchors X to the viewport (won't move when panning)
-            yref = "y",          # Anchors Y to the data (will move if zooming Y)
-            xanchor = "left",    # Left-align text against the axis
-            yanchor = "bottom",  # Sits just above the ACL line
-            showarrow = FALSE,
-            xshift = 5           # Optional: 5 pixels of padding from the axis line
+        xaxis = list(
+          title = list(standoff = 5),
+          tickmode = "linear",
+          tick0 = 0,
+          dtick = 1,  # major ticks every $1 million
+          showgrid = TRUE,
+          minor = list(
+            dtick = 0.5,  # minor grid lines every $0.5 million
+            showgrid = TRUE
           )
-        )
+        ),
+        width = 1000,
+        height = 600,
+        autosize = FALSE,
+        margin = common_margin,
+        title = list(
+          text = "<b>Projected haddock recreational mortality and economic effects on anglers</b>",
+          x = .11,
+          xanchor = "left",
+          font = list(size = 18)
+        ),
+        annotations = annotations_all
       )
-    
     fig2
   })
   
+  
+  
+  # harvest to total mortality ratio
+  div(plotly::plotlyOutput("harvmortPlot", width = "1000px", height = "600px"))
+      
   output$addHarvMort <- renderUI({
     if(any("Harvest" == input$fig)){
-      div(
-        style = "width: 100%; aspect-ratio: 16 / 9;",   # change the ratio here
-        plotly::plotlyOutput("harvmortPlot", height = "90%")
-      )
+      div(plotly::plotlyOutput("harvmortPlot", width = "1000px", height = "600px"))
     }
   })
   
   output$harvmortPlot <- plotly::renderPlotly({
     req(any("Harvest" == input$fig))
-    harvmort <-  outputs() %>%
+    harvmort <-  plot_outputs() %>%
       dplyr::filter(metric %in% c("tot_keep_cod_weight_lb_new", "tot_keep_hadd_weight_lb_new"),
                     mode == "all modes") %>%
       dplyr::mutate(species = stringr::str_extract(metric, "cod|hadd")) %>%
       dplyr::group_by(policy_name, iteration, species, mode) %>%
       dplyr::summarise(harv_mort = sum(as.numeric(value)) * lb_to_mt(), .groups = "drop")
     
-    catch<- outputs() %>%
+    catch<- plot_outputs() %>%
       dplyr::filter(metric %in% c("tot_keep_cod_weight_lb_new", "tot_discmort_cod_weight_lb_new",
                                   "tot_keep_hadd_weight_lb_new", "tot_discmort_hadd_weight_lb_new"),
                     mode == "all modes") %>%
@@ -935,319 +1315,207 @@ server <- function(input, output, session){
                        `Haddock harvest mortality ratio` = median(hadd)) %>%
       dplyr::ungroup()
     
-    
-    p3<- catch %>% ggplot2::ggplot(ggplot2::aes(x = `Cod harvest mortality ratio`, y = `Haddock harvest mortality ratio`))+
+    p3 <- catch %>%
+      ggplot2::ggplot(ggplot2::aes(
+        x = `Cod harvest mortality ratio`,
+        y = `Haddock harvest mortality ratio`
+      )) +
       ggplot2::geom_point(
-        ggplot2::aes(text = paste0("Policy: ", policy_name,
-                                   "<br>Cod harvest mortality ratio: ", round(`Cod harvest mortality ratio`, 2),
-                                   "<br>Haddock harvest mortality ratio: ", round(`Haddock harvest mortality ratio`, 2)))) +
-      ggplot2::geom_text(ggplot2::aes(label = policy_name), check_overlap = TRUE)+
-      ggplot2::xlab("Cod harvest mortality ratio")+
-      ggplot2::ylab("Haddock harvest mortality ratio")+
-      ggplot2::labs(title = paste0("<b>Cod harvest mortality ratio and haddock harvest mortality ratio</b>",
-                                   "<br>Harvest mortality ratio calculated by dividing weight of kept fish (mt) ",
-                                   "by weight of total mortality (mt)"))+
+        ggplot2::aes(text = paste0(
+          "Policy: ", policy_name,
+          "<br>Cod harvest mortality ratio: ",
+          round(`Cod harvest mortality ratio`, 2),
+          "<br>Haddock harvest mortality ratio: ",
+          round(`Haddock harvest mortality ratio`, 2)
+        )),
+        size = 1.5,
+        color = "#0085CA"
+      ) +
+      ggplot2::xlab(NULL) +
+      ggplot2::ylab(NULL) +
+      ggplot2::scale_x_continuous(breaks = seq(0, 1, by = 0.1)) +
+      ggplot2::scale_y_continuous(breaks = seq(0, 1, by = 0.1)) +
+      ggplot2::coord_cartesian(xlim = c(0, 1), ylim = c(0, 1), expand = FALSE) +
       ggplot2::theme(legend.position = "none")
     
-    fig3<- plotly::ggplotly(p3, tooltip = "text")%>%
+    fig3 <- plotly::ggplotly(p3, tooltip = "text") %>%
       plotly::style(textposition = "top center") %>%
       plotly::layout(
-        title = list(font = list(size = 14)))
+        width = 1000,
+        height = 600,
+        autosize = FALSE,
+        margin = common_margin,
+        title = list(
+          text = "<b>Projected cod and haddock harvest-to-total mortality ratio</b>",
+          x = .11,
+          xanchor = "left",
+          y = 0.87,
+          yanchor = "top",
+          font = list(size = 18)
+        ),
+        xaxis = list(
+          title = list(text = ""),
+          tickmode = "linear",
+          tick0 = 0,
+          dtick = 0.1,
+          showgrid = TRUE,
+          minor = list(dtick = 0.05, showgrid = TRUE)
+        ),
+        yaxis = list(
+          title = list(text = ""),
+          tickmode = "linear",
+          tick0 = 0,
+          dtick = 0.1,
+          showgrid = TRUE,
+          minor = list(dtick = 0.05, showgrid = TRUE)
+        ),
+        annotations = list(
+          list(
+            x = 0,
+            y = 1,
+            yshift = 20,
+            xref = "paper",
+            yref = "paper",
+            text = "Ratio is harvest weight divided by total mortality weight (harvest + dead discards)",
+            xanchor = "left",
+            yanchor = "bottom",
+            showarrow = FALSE,
+            font = list(size = 14)
+          ),
+          list(
+            x = 0.5,
+            y = 0,
+            xref = "paper",
+            yref = "paper",
+            text = "Cod harvest ratio",
+            xanchor = "center",
+            yanchor = "middle",
+            yshift = -40,
+            showarrow = FALSE,
+            font = list(size = 16)
+          ),
+          list(
+            x = 0,
+            y = 0.5,
+            xref = "paper",
+            yref = "paper",
+            text = "Haddock harvest ratio",
+            textangle = -90,
+            xanchor = "center",
+            yanchor = "middle",
+            xshift = -50,
+            showarrow = FALSE,
+            font = list(size = 16)
+          )
+        )
+      )
+    
     fig3
+
   })
   
-  
-  output$addReleaseCod <- renderUI({
-    if(any("Discards" == input$fig)){
-      div(
-        style = "width: 100%; aspect-ratio: 16 / 9;",   # change the ratio here
-        plotly::plotlyOutput("releaseCodPlot", height = "90%")
-      )
+  output$addTrips <- renderUI({
+    if (any("Trips" == input$fig)) {
+      plotly::plotlyOutput("tripsPlot", width = "1000px", height = "600px")
     }
   })
   
-  output$releaseCodPlot <- plotly::renderPlotly({
-    req(any("Discards" == input$fig))
-    discmort <-  outputs() %>%
-      dplyr::filter(metric %in% c("tot_discmort_cod_weight_lb_new", "tot_discmort_hadd_weight_lb_new"),
-                    mode == "all modes") %>%
-      dplyr::mutate(species = stringr::str_extract(metric, "cod|hadd")) %>%
-      dplyr::group_by(policy_name, iteration, species, mode) %>%
-      dplyr::summarise(disc_mort = sum(as.numeric(value)) * lb_to_mt(), .groups = "drop")
-    
-    catch<- outputs() %>%
-      dplyr::filter(metric %in% c("tot_keep_cod_weight_lb_new", "tot_discmort_cod_weight_lb_new",
-                                  "tot_keep_hadd_weight_lb_new", "tot_discmort_hadd_weight_lb_new"),
-                    mode == "all modes") %>%
-      dplyr::mutate(species = stringr::str_extract(metric, "cod|hadd")) %>%
-      dplyr::group_by(policy_name, species, iteration) %>%
-      dplyr::summarise(Value = sum(as.numeric(value))) %>%
-      dplyr::mutate(Value = Value * lb_to_mt()) %>%
-      dplyr::group_by(policy_name, iteration, species) %>%
-      dplyr::summarise(tot_mort =round(median(Value),0)) %>%
-      
-      dplyr::left_join(discmort) %>%
-      dplyr::group_by(policy_name, iteration, mode) %>%
-      tidyr::pivot_wider(names_from = species, values_from = c(tot_mort, disc_mort)) %>%
-      dplyr::group_by(policy_name) %>%
-      dplyr::summarise(`Cod Total Mortality` = median(tot_mort_cod),
-                       `Haddock Total Mortality` = median(tot_mort_hadd),
-                       `Cod Discard Mortality` = median(disc_mort_cod),
-                       `Haddock Discard Mortality` = median(disc_mort_hadd))
-    
-    p3<- catch %>% ggplot2::ggplot(ggplot2::aes(x = `Cod Discard Mortality`, y = `Cod Total Mortality`))+
-      ggplot2::geom_point(
-        ggplot2::aes(text = paste0("Policy: ", policy_name,
-                                   "<br>Cod discard mortality (mt): ", round(`Cod Discard Mortality`, 1),
-                                   "<br>Cod mortality (mt): ", `Cod Total Mortality`))) +
-      ggplot2::geom_hline( yintercept =cod_acl(), linetype="dashed")+
-      ggplot2::geom_text(ggplot2::aes(label = policy_name), check_overlap = TRUE)+
-      ggplot2::xlab("Cod discard mortality (mt)")+
-      ggplot2::ylab("Recreational cod mortality (mt)")+
-      ggplot2::labs(title = "<b>Cod mortality and cod discard mortality</b>",
-                    subtitle = "")+
-      ggplot2::theme(legend.position = "none")
-    
-    fig3<- plotly::ggplotly(p3, tooltip = "text")%>%
-      plotly::style(textposition = "top center") %>%
-      plotly::layout(
-        title = list(font = list(size = 14)),
-        annotations= list(
-          # Add the yline for had_acl() with better anchoring
-          list(
-            x = 0,               # 0 = left edge of the plot area (the y-axis)
-            y = cod_acl(),       # Data coordinate for vertical placement
-            text = "Cod ACL",
-            xref = "paper",      # Anchors X to the viewport (won't move when panning)
-            yref = "y",          # Anchors Y to the data (will move if zooming Y)
-            xanchor = "left",    # Left-align text against the axis
-            yanchor = "bottom",  # Sits just above the ACL line
-            showarrow = FALSE,
-            xshift = 5           # Optional: 5 pixels of padding from the axis line
-          )
-        )
-      )
-    fig3
-  })
   
-  output$addReleaseHad <- renderUI({
-    if(any("Discards" == input$fig)){
-      div(
-        style = "width: 100%; aspect-ratio: 16 / 9;",   # change the ratio here
-        plotly::plotlyOutput("releaseHadPlot", height = "90%")
-      )
-    }
-  })
-  
-  output$releaseHadPlot <- plotly::renderPlotly({
-    req(any("Discards" == input$fig))
-    discmort <-  outputs() %>%
-      dplyr::filter(metric %in% c("tot_discmort_cod_weight_lb_new", "tot_discmort_hadd_weight_lb_new"),
-                    mode == "all modes") %>%
-      dplyr::mutate(species = stringr::str_extract(metric, "cod|hadd")) %>%
-      dplyr::group_by(policy_name, iteration, species, mode) %>%
-      dplyr::summarise(disc_mort = sum(as.numeric(value)) * lb_to_mt(), .groups = "drop")
-    
-    catch<- outputs() %>%
-      dplyr::filter(metric %in% c("tot_keep_cod_weight_lb_new", "tot_discmort_cod_weight_lb_new",
-                                  "tot_keep_hadd_weight_lb_new", "tot_discmort_hadd_weight_lb_new"),
-                    mode == "all modes") %>%
-      dplyr::mutate(species = stringr::str_extract(metric, "cod|hadd")) %>%
-      dplyr::group_by(policy_name, species, iteration) %>%
-      dplyr::summarise(Value = sum(as.numeric(value))) %>%
-      dplyr::mutate(Value = Value * lb_to_mt()) %>%
-      dplyr::group_by(policy_name, iteration, species) %>%
-      dplyr::summarise(tot_mort =round(median(Value),0)) %>%
-      
-      dplyr::left_join(discmort) %>%
-      dplyr::group_by(policy_name, iteration, mode) %>%
-      tidyr::pivot_wider(names_from = species, values_from = c(tot_mort, disc_mort)) %>%
-      dplyr::group_by(policy_name) %>%
-      dplyr::summarise(`Cod Total Mortality` = median(tot_mort_cod),
-                       `Haddock Total Mortality` = median(tot_mort_hadd),
-                       `Cod Discard Mortality` = median(disc_mort_cod),
-                       `Haddock Discard Mortality` = median(disc_mort_hadd))
-    
-    p4<- catch %>% ggplot2::ggplot(ggplot2::aes(x = `Haddock Discard Mortality`, y = `Haddock Total Mortality`))+
-      ggplot2::geom_point(
-        ggplot2::aes(text = paste0("Policy: ", policy_name,
-                                   "<br>Haddock discard mortality (mt): ", round(`Haddock Discard Mortality`, 1),
-                                   "<br>Haddock mortality (mt): ", `Haddock Total Mortality`))) +
-      ggplot2::geom_hline( yintercept =had_acl())+
-      ggplot2::geom_text(ggplot2::aes(label = policy_name), check_overlap = TRUE)+
-      ggplot2::xlab("Haddock discard mortality (mt)")+
-      ggplot2::ylab("Recreational haddock mortality (mt)")+
-      ggplot2::labs(title = "<b>Haddock mortality and haddock discard mortality</b>",
-                    subtitle = "testing")+
-      ggplot2::theme(legend.position = "none")
-    
-    fig4<- plotly::ggplotly(p4, tooltip = "text")%>%
-      plotly::style(textposition = "top center")%>%
-      plotly::layout(
-        title = list(font = list(size = 14)),
-        annotations= list(
-          # Add the yline for had_acl() with better anchoring
-          list(
-            x = 0,               # 0 = left edge of the plot area (the y-axis)
-            y = had_acl(),       # Data coordinate for vertical placement
-            text = "Haddock ACL",
-            xref = "paper",      # Anchors X to the viewport (won't move when panning)
-            yref = "y",          # Anchors Y to the data (will move if zooming Y)
-            xanchor = "left",    # Left-align text against the axis
-            yanchor = "bottom",  # Sits just above the ACL line
-            showarrow = FALSE,
-            xshift = 5           # Optional: 5 pixels of padding from the axis line
-          )
-        )
-      )
-    
-    fig4
-  })
-  
-  output$addTripsCod <- renderUI({
-    if(any("Trips" == input$fig)){
-      div(
-        style = "width: 100%; aspect-ratio: 16 / 9;",   # change the ratio here
-        plotly::plotlyOutput("tripsCodPlot", height = "90%")
-      )
-    }
-  })
-  
-  output$tripsCodPlot <- plotly::renderPlotly({
+  output$tripsPlot <- plotly::renderPlotly({
     req(any("Trips" == input$fig))
-    trips <-  outputs() %>%
-      dplyr::filter(metric == "n_trips_alt",
-                    mode == "all modes") %>%
+    
+    trips_draws <- plot_outputs() %>%
+      dplyr::filter(metric == "n_trips_alt", mode == "all modes") %>%
       dplyr::group_by(policy_name, iteration) %>%
-      dplyr::summarise(value = sum(as.numeric(value))) %>%
-      dplyr::ungroup()
+      dplyr::summarise(trips = sum(as.numeric(value), na.rm = TRUE), .groups = "drop")
     
-    catch<- outputs() %>%
-      dplyr::filter(metric %in% c("tot_keep_cod_weight_lb_new", "tot_discmort_cod_weight_lb_new",
-                                  "tot_keep_hadd_weight_lb_new", "tot_discmort_hadd_weight_lb_new"),
-                    mode == "all modes") %>%
-      dplyr::mutate(species = stringr::str_extract(metric, "cod|hadd")) %>%
-      dplyr::group_by(policy_name, species, iteration) %>%
-      dplyr::summarise(Value = sum(as.numeric(value))) %>%
-      dplyr::mutate(Value = Value * lb_to_mt()) %>%
-      dplyr::group_by(policy_name, iteration, species) %>%
-      dplyr::summarise(Value =round(median(Value),0)) %>%
-      tidyr::pivot_wider(names_from = species, values_from = Value) %>%
-      dplyr::left_join(trips) %>%
+    trip_summary <- trips_draws %>%
       dplyr::group_by(policy_name) %>%
-      dplyr::summarise(Trips = median(value),
-                       cod = median(cod),
-                       hadd = median(hadd))
+      dplyr::summarise(
+        median_trips = median(trips, na.rm = TRUE),
+        lower = stats::quantile(trips, 0.025, na.rm = TRUE),
+        upper = stats::quantile(trips, 0.975, na.rm = TRUE),
+        .groups = "drop"
+      ) %>%
+      dplyr::arrange(median_trips) %>%
+      dplyr::mutate(policy_name = factor(policy_name, levels = policy_name))
     
-    p5<- catch %>% ggplot2::ggplot(ggplot2::aes(x = Trips, y = `cod`))+
+    p_trips <- ggplot2::ggplot(
+      trip_summary,
+      ggplot2::aes(x = median_trips, y = policy_name)
+    ) +
+      ggplot2::geom_segment(
+        ggplot2::aes(x = lower, xend = upper, y = policy_name, yend = policy_name),
+        color = "grey65",
+        linewidth = 0.8
+      ) +
       ggplot2::geom_point(
-        ggplot2::aes(text = paste0("Policy: ", policy_name,
-                                   "<br>Trips: ", format(round(Trips), big.mark = ","),
-                                   "<br>Cod mortality (mt): ", cod))) +
-      ggplot2::geom_hline( yintercept =cod_acl(), linetype="dashed")+
-      ggplot2::geom_text(ggplot2::aes(label = policy_name), check_overlap = TRUE)+
-      ggplot2::xlab("Number of trips")+
-      ggplot2::ylab("Recreational cod mortality (mt)")+
-      ggplot2::labs(title = "<b>Cod mortality and total trips</b>",
-                    subtitle = "testing")+
+        ggplot2::aes(text = paste0(
+          "Policy: ", policy_name,
+          "<br>Median trips: ", format(round(median_trips), big.mark = ","),
+          "<br>2.5th percentile: ", format(round(lower), big.mark = ","),
+          "<br>97.5th percentile: ", format(round(upper), big.mark = ",")
+        )),
+        size = 1.5,
+        color = "#0085CA"
+      ) +
+      ggplot2::scale_x_continuous(labels = scales::label_comma()) +
+      ggplot2::labs(x = NULL, y = NULL) +
       ggplot2::theme(legend.position = "none")
     
-    fig5<- plotly::ggplotly(p5, tooltip = "text")%>%
-      plotly::style(textposition = "top center")%>%
-      plotly::style(textposition = "top center")%>%
+    trip_subtitle <- list(
+      x = 0,
+      y = 1,
+      yshift = 20,
+      xref = "paper",
+      yref = "paper",
+      text = "Points show medians; lines show the 2.5th–97.5th percentile range across iterations.",
+      xanchor = "left",
+      yanchor = "bottom",
+      showarrow = FALSE,
+      font = list(size = 14)
+    )
+    
+
+    trip_xlab <- list(
+      x = 0.5,
+      y = 0,
+      xref = "paper",
+      yref = "paper",
+      text = "Nmber of fishing trips",
+      xanchor = "center",
+      yanchor = "middle",
+      yshift = -40,
+      showarrow = FALSE,
+      font = list(size = 16)
+    )
+    
+    plotly::ggplotly(p_trips, tooltip = "text") %>%
       plotly::layout(
-        title = list(font = list(size = 14)),
-        annotations= list(
-          # Add the yline for Cod acl() with better anchoring
-          list(
-            x = 0,               # 0 = left edge of the plot area (the y-axis)
-            y = cod_acl(),       # Data coordinate for vertical placement
-            text = "Cod ACL",
-            xref = "paper",      # Anchors X to the viewport (won't move when panning)
-            yref = "y",          # Anchors Y to the data (will move if zooming Y)
-            xanchor = "left",    # Left-align text against the axis
-            yanchor = "bottom",  # Sits just above the ACL line
-            showarrow = FALSE,
-            xshift = 5           # Optional: 5 pixels of padding from the axis line
-          )
-        )
+        width = 1125,
+        height = 600,
+        autosize = FALSE,
+        margin = list(l = 90, r = 260, t = 135, b = 130, autoexpand = FALSE),
+        title = list(
+          text = "<b>Projected directed cod/haddock trips by policy</b>",
+          x = 0.080,
+          xanchor = "left",
+          y = 0.87,
+          yanchor = "top",
+          font = list(size = 18)
+        ),
+        xaxis = list(title = list(text = ""), showgrid = TRUE),
+        yaxis = list(
+          title = list(text = ""),
+          automargin = TRUE,
+          side = "right"
+        ),
+        annotations = list(trip_subtitle, trip_xlab)
       )
-    fig5
   })
-  
-  
-  output$addTripsHad <- renderUI({
-    if(any("Trips" == input$fig)){
-      div(
-        style = "width: 100%; aspect-ratio: 16 / 9;",   # change the ratio here
-        plotly::plotlyOutput("tripsHadPlot", height = "90%")
-      )
-    }
-  })
-  
-  output$tripsHadPlot <- plotly::renderPlotly({
-    req(any("Trips" == input$fig))
-    trips <- outputs() %>%
-      dplyr::filter(metric == "n_trips_alt",
-                    mode == "all modes") %>%
-      dplyr::group_by(policy_name, iteration) %>%
-      dplyr::summarise(value = sum(as.numeric(value))) %>%
-      dplyr::ungroup()
-    
-    catch<- outputs() %>%
-      dplyr::filter(metric %in% c("tot_keep_cod_weight_lb_new", "tot_discmort_cod_weight_lb_new",
-                                  "tot_keep_hadd_weight_lb_new", "tot_discmort_hadd_weight_lb_new"),
-                    mode == "all modes") %>%
-      dplyr::mutate(species = stringr::str_extract(metric, "cod|hadd")) %>%
-      dplyr::group_by(policy_name, species, iteration) %>%
-      dplyr::summarise(Value = sum(as.numeric(value))) %>%
-      dplyr::mutate(Value = Value * lb_to_mt()) %>%
-      dplyr::group_by(policy_name, iteration, species) %>%
-      dplyr::summarise(Value =round(median(Value),0)) %>%
-      tidyr::pivot_wider(names_from = species, values_from = Value) %>%
-      dplyr::left_join(trips) %>%
-      dplyr::group_by(policy_name) %>%
-      dplyr::summarise(Trips = median(value),
-                       cod = median(cod),
-                       hadd = median(hadd))
-    
-    
-    p6<- catch %>% ggplot2::ggplot(ggplot2::aes(x =Trips , y = hadd))+
-      ggplot2::geom_point(
-        ggplot2::aes(text = paste0("Policy: ", policy_name,
-                                   "<br>Trips: ", format(round(Trips), big.mark = ","),
-                                   "<br>Haddock mortality (mt): ", hadd))) +
-      ggplot2::geom_hline( yintercept = had_acl())+
-      ggplot2::geom_text(ggplot2::aes(label = policy_name), check_overlap = TRUE)+
-      ggplot2::xlab("Number of trips")+
-      ggplot2::ylab("Recreational haddock mortality (mt)")+
-      ggplot2::labs(title = "<b>Haddock mortality and total trips</b>",
-                    subtitle = "testing")+
-      ggplot2::theme(legend.position = "none")
-    
-    fig6<- plotly::ggplotly(p6, tooltip = "text")%>%
-      plotly::style(textposition = "top center")%>%
-      plotly::layout(
-        title = list(font = list(size = 14)),
-        annotations= list(
-          # Add the yline for had_acl() with better anchoring
-          list(
-            x = 0,               # 0 = left edge of the plot area (the y-axis)
-            y = had_acl(),       # Data coordinate for vertical placement
-            text = "Haddock ACL",
-            xref = "paper",      # Anchors X to the viewport (won't move when panning)
-            yref = "y",          # Anchors Y to the data (will move if zooming Y)
-            xanchor = "left",    # Left-align text against the axis
-            yanchor = "bottom",  # Sits just above the ACL line
-            showarrow = FALSE,
-            xshift = 5           # Optional: 5 pixels of padding from the axis line
-          )
-        )
-      )
-    fig6
-  })
-  
-  
+
+
+
   ################################################################################
   ################################################################################
   # Section E: Regulation submission
