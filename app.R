@@ -97,6 +97,7 @@ ui <- fluidPage(
         font-size: 12px;
         text-align: center;
       }
+      
     "))
   ),
   
@@ -117,13 +118,20 @@ ui <- fluidPage(
   # compose and submit a new run.
   tabsetPanel(
     tabPanel("Cod and Haddock Model Summary",
-             p(""), 
-             p(""),
-             p("This page summarizes model projections for policy alternatives that have been examined to date."),
-             p("Hover over each plotted point to view detailed projection statistics for that policy alternative."), 
-             p("Summary statistics are the median of 101 iterations of the fishery simulation model under a given policy alternative."), 
-             p('"% under ACL" statistics are the percent of the 101 iterations in which projected mortality for cod or haddock 
-               was under that species sub-ACL.'), 
+             shiny::tags$p(
+               "This page summarizes and compares model projections across policy alternatives.",
+               style = "margin-top: 25px;"
+             ),
+             p("Use the selector to filter policies and hover over plot points for policy-specific projections." , 
+               shiny::tags$br(),"When included in the selection, the status quo (SQ; no change in regulations) is labeled in each plot."), 
+             p("Unless noted, values are medians across 101 simulation iterations." , 
+  shiny::tags$br(),'The projected trips plot also shows the 2.5th–97.5th percentile range.', 
+  shiny::tags$br(), '"% under ACL" is the share of iterations in which mortality was below the species’ sub-ACL.'), 
+
+             shiny::tags$p(
+               "Policy regulations and rec. mortality summaries are listed in the table below the figures.",
+               style = "margin-bottom: 40px;"
+             ),
             #  p("The first figure shows model projections of total cod and haddock recreational mortality, with reference lines for each 
             #     species' sub-ACL."),
             # p("You can view other model outputs like projected economic effects to anglers, 
@@ -142,11 +150,15 @@ ui <- fluidPage(
                multiple = TRUE,
                options = list(placeholder = "Select one or more policy alternatives")
              ),
-             shiny::helpText("Selecting alternatives turns off “Display all policy alternatives”"),
-             plotly::plotlyOutput("totCatch", width = "1000px", height = "600px"),
+            shiny::div(
+              class = "help-block",
+              style = "margin-top: 0; margin-bottom: 20;",
+              "Selecting alternatives turns off “Show all policy alternatives”."
+            ),
+            plotly::plotlyOutput("totCatch", width = "1100px", height = "650px"),
              
              shiny::div(
-               style = "margin-bottom: 50px;",
+               style = "margin-bottom: 25px;",
              shiny::checkboxGroupInput(
                inputId = "fig",
                label = shiny::tags$span(
@@ -189,18 +201,16 @@ ui <- fluidPage(
                 "Use this page to set the regulations for the policy you would like to simulate. Fishing year 2026 regulations are pre-loaded.",
                 style = "color: black; font-weight: normal; margin-bottom: 20px; margin-top: 20px;"
               ),
-
-              
-              textInput(
+              shiny::textInput(
                 "Run_Name",
                 shiny::tags$span(
                   "Name the policy with your initials and a number (ex. AB1).",
-                  style = "font-weight: normal;"
+                  style = "font-weight: bold; white-space: nowrap;"
                 )
               ),
               
               div(
-                style = "margin-bottom: 20px;",
+                style = "margin-bottom: 40px; margin-top: 20px;",
                 actionButton("runmeplease", "Run Me")
               ),
               
@@ -636,9 +646,17 @@ server <- function(input, output, session){
       escape = FALSE,
       rownames = FALSE,
       caption = htmltools::tags$caption(
-        "Regulations and projected outcomes",
-        style = "caption-side: top; text-align: left; font-weight: bold; font-size: 18px; color: #000000 !important;"
+        htmltools::tags$div(
+          "Regulations and projected outcomes",
+          style = "font-size: 18px; font-weight: bold; color: #000000;"
         ),
+        htmltools::tags$div(
+          "Green shaded rows indicate policy alternatives that meet the sub-ACL for both species.",
+          style = "font-size: 14px; font-weight: normal; color: #000000; margin-top: 4px;"
+        ),
+        htmltools::tags$div(style = "height: 14px;"),
+        style = "caption-side: top; text-align: left;"
+      ),,
       container = htmltools::withTags(
         table(
           class = "display compact",
@@ -653,7 +671,7 @@ server <- function(input, output, session){
             tr(
               th("Season(s)"), th("Bag limit"), th("Min. size (in.)"),
               th("Season(s)"), th("Bag limit"), th("Min. size (in.)"),
-              th("Cod total Mortality"), th("Hadd. total Mortality"),
+              th("Cod rec. mortality (mt)"), th("Hadd. rec. mortality (mt)"),
               th("% under cod ACL"), th("% under hadd. ACL")
             )
           )
@@ -673,6 +691,14 @@ server <- function(input, output, session){
           list(width = "55px", targets = c(3, 6)),
           list(width = "65px", targets = c(4, 7)),
           list(width = "115px", targets = 8:11)
+        ), 
+        rowCallback = DT::JS(
+          "function(row, data) {
+     var cod = parseFloat(data[10]);
+     var hadd = parseFloat(data[11]);
+     var color = (cod > 50 && hadd > 50) ? '#E2F0D9' : '';
+     $('td', row).css('background-color', color);
+   }"
         )
       
       )
@@ -682,7 +708,7 @@ server <- function(input, output, session){
   
   zero_line_color <- "grey75"
   arrow_yshift <- -60  
-  common_margin <- list(l = 110, r = 130, t = 135, b = 130, autoexpand = FALSE)
+  common_margin <- list(l = 110, r = 130, t = 75, b = 130, autoexpand = FALSE)
   
   output$totCatch <- plotly::renderPlotly({
     
@@ -714,6 +740,8 @@ server <- function(input, output, session){
     x_range <- x_range + c(-x_pad, x_pad)
     y_range <- y_range + c(-y_pad, y_pad)
     
+    show_all_policies <- isTRUE(input$totCatchAll)
+    
     p<- catch_agg %>%
       ggplot2::ggplot(ggplot2::aes(x = `Cod Mortality`, y = `Haddock Mortality`))+
       ggplot2::geom_point(ggplot2::aes(#colour = under_acl_cod2, size = under_acl_had2,
@@ -722,6 +750,12 @@ server <- function(input, output, session){
                       "<br>Haddock mortality (mt): ", `Haddock Mortality`,
                       "<br>% under cod ACL: ", round(under_acl_cod, 1),
                       "<br>% under haddock ACL: ", round(under_acl_hadd, 1))), size=1.5, color="#0085CA") +
+      ggplot2::geom_text(
+        ggplot2::aes(label = ifelse(policy_name == "SQ", "SQ", NA_character_)),
+        nudge_y = 1.5,
+        size = 3,
+        na.rm = TRUE
+      ) +
       ggplot2::labs(colour="% of simulations under cod ACL",
                     size="% of simulations under haddock ACL")+
       #ggplot2::geom_text(ggplot2::aes(label = policy_name), check_overlap = TRUE)+
@@ -741,39 +775,39 @@ server <- function(input, output, session){
       plotly::layout(
         title = list(
           text = "<b>Projected cod and haddock recreational mortality</b>",
-          x = .11,
+          x = .10,
           xanchor = "left",
-          y = 0.83,
+          y = 0.94,
           yanchor = "top",
           font = list(size = 18)
         ),
         xaxis = list(
           title = list(standoff = 5),
-          tickmode = "linear",
-          tick0 = 0,
-          dtick = 10,  # major ticks every 10 million
+          tickmode = "auto",
+          nticks = 10,
           showgrid = TRUE,
           minor = list(
-            dtick = 5,  # minor grid lines every 5 million
-            showgrid = TRUE
-        )),
-        yaxis = list(
-          title = list(standoff = 5),
-          tickmode = "linear",
-          tick0 = 0,
-          dtick = 10,  # major ticks every 10 million
-          showgrid = TRUE, 
-          minor = list(
-            dtick = 5,  # minor grid lines every 5 million
+            tickmode = "auto",
+            nticks = 5,
             showgrid = TRUE
           )
-          
+        ),
+        yaxis = list(
+          title = list(standoff = 5),
+          tickmode = "auto",
+          nticks = 10,
+          showgrid = TRUE,
+          minor = list(
+            tickmode = "auto",
+            nticks = 5,
+            showgrid = TRUE
+          )
         ),
         margin = common_margin,
         yaxis = list(title = list(text = "")),
         
-        width = 1000,
-        height = 600,
+        width = 1100,
+        height = 650,
         autosize = FALSE,
         annotations = list(
           list(
@@ -849,8 +883,10 @@ server <- function(input, output, session){
   # the year, i.e. how much better or worse off anglers are under this
   # policy. The figures use the level, CV.
   output$addCVCod <- renderUI({
-    if(any("CV" == input$fig)){
-      div(plotly::plotlyOutput("cvCodPlot", width = "1000px", height = "600px")
+    if (any("CV" == input$fig)) {
+      shiny::div(
+        style = "margin-bottom: 50px;",
+        plotly::plotlyOutput("cvCodPlot", width = "1100px", height = "650px")
       )
     }
   })
@@ -887,6 +923,12 @@ server <- function(input, output, session){
         ggplot2::aes(text = paste0("Policy: ", policy_name,
                                    "<br>CV ($M): ", round(`CV($M)`, 2),
                                    "<br>Cod mortality (mt): ", cod)), size=1.5, color="#0085CA") +
+      ggplot2::geom_text(
+        ggplot2::aes(label = ifelse(policy_name == "SQ", "SQ", NA_character_)),
+        nudge_y = .5,
+        size = 3,
+        na.rm = TRUE
+      ) +
       ggplot2::geom_hline( yintercept =cod_acl(), linetype="dashed")+
       ggplot2::geom_vline( xintercept =0,color=zero_line_color, linetype="dotted") +
       #ggplot2::geom_text(ggplot2::aes(label = policy_name), check_overlap = TRUE)+
@@ -949,7 +991,7 @@ server <- function(input, output, session){
     subtitle_ann <- list(
       x = 0,
       y = 1,
-      yshift = 20,
+      yshift = 15,
       xref = "paper",
       yref = "paper",
       text = paste0(
@@ -1044,22 +1086,34 @@ server <- function(input, output, session){
       plotly::layout(
         xaxis = list(
           title = list(standoff = 5),
-          tickmode = "linear",
-          tick0 = 0,
-          dtick = 1,  # major ticks every $1 million
+          tickmode = "auto",
+          nticks = 10,
           showgrid = TRUE,
           minor = list(
-            dtick = 0.5,  # minor grid lines every $0.5 million
+            tickmode = "auto",
+            nticks = 5,
             showgrid = TRUE
           )
         ),
-        width = 1000,
-        height = 600,
+        yaxis = list(
+          title = list(standoff = 5),
+          tickmode = "auto",
+          nticks = 10,
+          showgrid = TRUE,
+          minor = list(
+            tickmode = "auto",
+            nticks = 5,
+            showgrid = TRUE
+          )
+        ),
+        width = 1100,
+        height = 650,
         autosize = FALSE,
         margin = common_margin,
         title = list(
           text = "<b>Projected cod recreational mortality and economic effects on anglers</b>",
-          x = .11,
+          x = .10,
+          y=.99,
           xanchor = "left",
           font = list(size = 18)
         ),
@@ -1073,7 +1127,10 @@ server <- function(input, output, session){
   # Haddock recf mortality and CV
   output$addCVHad <- renderUI({
     if(any("CV" == input$fig)){
-      div(plotly::plotlyOutput("cvHadPlot", width = "1000px", height = "600px")
+      
+      shiny::div(
+        style = "margin-bottom: 50px;",
+        plotly::plotlyOutput("cvHadPlot", width = "1100px", height = "650px")
       )
     }
   })
@@ -1111,6 +1168,12 @@ server <- function(input, output, session){
         ggplot2::aes(text = paste0("Policy: ", policy_name,
                                    "<br>CV ($M): ", round(`CV($M)`, 2),
                                    "<br>Haddock mortality (mt): ", hadd)), size=1.5, color="#0085CA") +
+      ggplot2::geom_text(
+        ggplot2::aes(label = ifelse(policy_name == "SQ", "SQ", NA_character_)),
+        nudge_y = .5,
+        size = 3,
+        na.rm = TRUE
+      ) +
       ggplot2::geom_hline( yintercept =had_acl(), linetype="dashed")+
       ggplot2::geom_vline( xintercept =0,color=zero_line_color, linetype="dotted") +
       #ggplot2::geom_text(ggplot2::aes(label = policy_name), check_overlap = TRUE)+
@@ -1173,7 +1236,7 @@ server <- function(input, output, session){
     subtitle_ann <- list(
       x = 0,
       y = 1,
-      yshift = 20,
+      yshift = 15,
       xref = "paper",
       yref = "paper",
       text = paste0(
@@ -1268,22 +1331,34 @@ server <- function(input, output, session){
       plotly::layout(
         xaxis = list(
           title = list(standoff = 5),
-          tickmode = "linear",
-          tick0 = 0,
-          dtick = 1,  # major ticks every $1 million
+          tickmode = "auto",
+          nticks = 10,
           showgrid = TRUE,
           minor = list(
-            dtick = 0.5,  # minor grid lines every $0.5 million
+            tickmode = "auto",
+            nticks = 5,
             showgrid = TRUE
           )
         ),
-        width = 1000,
-        height = 600,
+        yaxis = list(
+          title = list(standoff = 5),
+          tickmode = "auto",
+          nticks = 10,
+          showgrid = TRUE,
+          minor = list(
+            tickmode = "auto",
+            nticks = 5,
+            showgrid = TRUE
+          )
+        ),
+        width = 1100,
+        height = 650,
         autosize = FALSE,
         margin = common_margin,
         title = list(
           text = "<b>Projected haddock recreational mortality and economic effects on anglers</b>",
-          x = .11,
+          x = .10,
+          y=.99,
           xanchor = "left",
           font = list(size = 18)
         ),
@@ -1295,11 +1370,13 @@ server <- function(input, output, session){
   
   
   # harvest to total mortality ratio
-  div(plotly::plotlyOutput("harvmortPlot", width = "1000px", height = "600px"))
+  div(plotly::plotlyOutput("harvmortPlot", width = "1100px", height = "650px"))
       
   output$addHarvMort <- renderUI({
     if(any("Harvest" == input$fig)){
-      div(plotly::plotlyOutput("harvmortPlot", width = "1000px", height = "600px"))
+      
+      div(style = "margin-bottom: 50px;", 
+          plotly::plotlyOutput("harvmortPlot", width = "1100px", height = "650px"))
     }
   })
   
@@ -1349,6 +1426,12 @@ server <- function(input, output, session){
         size = 1.5,
         color = "#0085CA"
       ) +
+      ggplot2::geom_text(
+        ggplot2::aes(label = ifelse(policy_name == "SQ", "SQ", NA_character_)),
+        nudge_y = .02,
+        size = 3,
+        na.rm = TRUE
+      ) +
       ggplot2::xlab(NULL) +
       ggplot2::ylab(NULL) +
       ggplot2::scale_x_continuous(breaks = seq(0, 1, by = 0.1)) +
@@ -1359,42 +1442,61 @@ server <- function(input, output, session){
     fig3 <- plotly::ggplotly(p3, tooltip = "text") %>%
       plotly::style(textposition = "top center") %>%
       plotly::layout(
-        width = 1000,
-        height = 600,
+        width = 1100,
+        height = 650,
         autosize = FALSE,
         margin = common_margin,
         title = list(
           text = "<b>Projected cod and haddock harvest-to-total mortality ratio</b>",
-          x = .11,
           xanchor = "left",
-          y = 0.87,
+          x = .10,
+          y=.99,
+          
           yanchor = "top",
           font = list(size = 18)
         ),
         xaxis = list(
-          title = list(text = ""),
-          tickmode = "linear",
-          tick0 = 0,
-          dtick = 0.1,
+          title = list(standoff = 5),
+          tickmode = "auto",
+          nticks = 10,
           showgrid = TRUE,
-          minor = list(dtick = 0.05, showgrid = TRUE)
+          minor = list(
+            tickmode = "auto",
+            nticks = 5,
+            showgrid = TRUE
+          )
         ),
         yaxis = list(
-          title = list(text = ""),
-          tickmode = "linear",
-          tick0 = 0,
-          dtick = 0.1,
+          title = list(standoff = 5),
+          tickmode = "auto",
+          nticks = 10,
           showgrid = TRUE,
-          minor = list(dtick = 0.05, showgrid = TRUE)
+          minor = list(
+            tickmode = "auto",
+            nticks = 5,
+            showgrid = TRUE
+          )
         ),
         annotations = list(
           list(
             x = 0,
             y = 1,
-            yshift = 20,
+            yshift = 30,
             xref = "paper",
             yref = "paper",
-            text = "Ratio is harvest weight divided by total mortality weight (harvest + dead discards)",
+            text = "Ratio is harvest weight divided by total mortality weight (harvest + dead discards).",
+            xanchor = "left",
+            yanchor = "bottom",
+            showarrow = FALSE,
+            font = list(size = 14)
+          ),
+          list(
+            x = 0,
+            y = 1,
+            yshift = 10,
+            xref = "paper",
+            yref = "paper",
+            text = "A higher harvest-to-total mortality means that more of total projected rec. removals come from harvested fish.",
             xanchor = "left",
             yanchor = "bottom",
             showarrow = FALSE,
@@ -1434,7 +1536,10 @@ server <- function(input, output, session){
   
   output$addTrips <- renderUI({
     if (any("Trips" == input$fig)) {
-      plotly::plotlyOutput("tripsPlot", width = "1000px", height = "600px")
+      shiny::div(
+        style = "margin-bottom: 50px;",
+        plotly::plotlyOutput("tripsPlot", width = "1100px", height = "650px")
+      )
     }
   })
   
@@ -1484,7 +1589,7 @@ server <- function(input, output, session){
     trip_subtitle <- list(
       x = 0,
       y = 1,
-      yshift = 20,
+      yshift = 10,
       xref = "paper",
       yref = "paper",
       text = "Points show medians; lines show the 2.5th–97.5th percentile range across iterations.",
@@ -1500,7 +1605,7 @@ server <- function(input, output, session){
       y = 0,
       xref = "paper",
       yref = "paper",
-      text = "Nmber of fishing trips",
+      text = "Number of fishing trips",
       xanchor = "center",
       yanchor = "middle",
       yshift = -40,
@@ -1510,19 +1615,29 @@ server <- function(input, output, session){
     
     plotly::ggplotly(p_trips, tooltip = "text") %>%
       plotly::layout(
-        width = 1125,
-        height = 600,
+        width = 1230,
+        height = 650,
         autosize = FALSE,
-        margin = list(l = 90, r = 260, t = 135, b = 130, autoexpand = FALSE),
+        margin = list(l = 90, r = 260, t = 75, b = 130, autoexpand = FALSE),
         title = list(
           text = "<b>Projected directed cod/haddock trips by policy</b>",
-          x = 0.080,
+          x = 0.075,
           xanchor = "left",
-          y = 0.87,
+          y = 0.96,
           yanchor = "top",
           font = list(size = 18)
         ),
-        xaxis = list(title = list(text = ""), showgrid = TRUE),
+        xaxis = list(
+          title = list(standoff = 5),
+          tickmode = "auto",
+          nticks = 10,
+          showgrid = TRUE,
+          minor = list(
+            tickmode = "auto",
+            nticks = 5,
+            showgrid = TRUE
+          )
+        ),
         yaxis = list(
           title = list(text = ""),
           automargin = TRUE,
