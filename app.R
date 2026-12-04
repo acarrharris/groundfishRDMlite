@@ -749,7 +749,7 @@ server <- function(input, output, session){
                       "<br>Cod mortality (mt): ", `Cod Mortality`,
                       "<br>Haddock mortality (mt): ", `Haddock Mortality`,
                       "<br>% under cod ACL: ", round(under_acl_cod, 1),
-                      "<br>% under haddock ACL: ", round(under_acl_hadd, 1))), size=1.5, color="#0085CA") +
+                      "<br>% under haddock ACL: ", round(under_acl_hadd, 1))), size=1.5, color="#003087") +
       ggplot2::geom_text(
         ggplot2::aes(label = ifelse(policy_name == "SQ", "SQ", NA_character_)),
         nudge_y = 1.5,
@@ -922,7 +922,7 @@ server <- function(input, output, session){
       ggplot2::geom_point(
         ggplot2::aes(text = paste0("Policy: ", policy_name,
                                    "<br>CV ($M): ", round(`CV($M)`, 2),
-                                   "<br>Cod mortality (mt): ", cod)), size=1.5, color="#0085CA") +
+                                   "<br>Cod mortality (mt): ", cod)), size=1.5, color="#003087") +
       ggplot2::geom_text(
         ggplot2::aes(label = ifelse(policy_name == "SQ", "SQ", NA_character_)),
         nudge_y = .5,
@@ -1167,7 +1167,7 @@ server <- function(input, output, session){
       ggplot2::geom_point(
         ggplot2::aes(text = paste0("Policy: ", policy_name,
                                    "<br>CV ($M): ", round(`CV($M)`, 2),
-                                   "<br>Haddock mortality (mt): ", hadd)), size=1.5, color="#0085CA") +
+                                   "<br>Haddock mortality (mt): ", hadd)), size=1.5, color="#003087") +
       ggplot2::geom_text(
         ggplot2::aes(label = ifelse(policy_name == "SQ", "SQ", NA_character_)),
         nudge_y = .5,
@@ -1424,7 +1424,7 @@ server <- function(input, output, session){
           round(`Haddock harvest mortality ratio`, 2)
         )),
         size = 1.5,
-        color = "#0085CA"
+        color = "#003087"
       ) +
       ggplot2::geom_text(
         ggplot2::aes(label = ifelse(policy_name == "SQ", "SQ", NA_character_)),
@@ -1580,7 +1580,7 @@ server <- function(input, output, session){
           "<br>97.5th percentile: ", format(round(upper), big.mark = ",")
         )),
         size = 1.5,
-        color = "#0085CA"
+        color = "#003087"
       ) +
       ggplot2::scale_x_continuous(labels = scales::label_comma()) +
       ggplot2::labs(x = NULL, y = NULL) +
